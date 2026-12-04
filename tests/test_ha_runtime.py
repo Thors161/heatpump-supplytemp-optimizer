@@ -165,9 +165,17 @@ async def test_dashboard_explains_active_protections_and_limiting_room(hass, con
     c = entry.runtime_data
     now = datetime.now(timezone.utc).timestamp()
     c.engine.state["defrost_starts"] = [now-1800, now-30]
+    c.engine.state["compressor_starts"] = [[now-1800, None], [now-30, 1770]]
     c.engine.decide(now)
     c.publish()
     registry = er.async_get(hass)
+    for platform, key, expected in [
+        ("binary_sensor", "compressor_protection", "on"),
+        ("sensor", "compressor_starts_last_hour", "2"),
+        ("sensor", "compressor_cycle_interval", "29.5"),
+    ]:
+        entity_id = registry.async_get_entity_id(platform, DOMAIN, entry.entry_id+"_"+key)
+        assert hass.states.is_state(entity_id, expected)
     button = registry.async_get_entity_id("button", DOMAIN, entry.entry_id+"_export_dashboard")
     await hass.services.async_call("button", "press", {"entity_id":button}, blocking=True)
     dashboard = json.loads(Path(hass.config.path(f"{DOMAIN}_dashboard_{entry.entry_id}.yaml")).read_text())
@@ -199,6 +207,9 @@ async def test_switch_and_number_persist_across_unload_reload(hass,config,states
     await hass.services.async_call('number','set_value',{'entity_id':rise_limit,'value':1.0},blocking=True)
     defrost_interval=registry.async_get_entity_id('number',DOMAIN,entry.entry_id+'_minimum_defrost_interval')
     await hass.services.async_call('number','set_value',{'entity_id':defrost_interval,'value':45},blocking=True)
+    compressor_cycle = registry.async_get_entity_id("number", DOMAIN, entry.entry_id+"_minimum_compressor_cycle")
+    assert float(hass.states.get(compressor_cycle).state) == 30
+    await hass.services.async_call("number", "set_value", {"entity_id": compressor_cycle, "value": 0}, blocking=True)
     switch=registry.async_get_entity_id('switch',DOMAIN,entry.entry_id+'_enabled')
     await hass.services.async_call('switch','turn_on',{'entity_id':switch},blocking=True)
     decision = entry.runtime_data.engine.state["decision_at"]
@@ -218,6 +229,7 @@ async def test_switch_and_number_persist_across_unload_reload(hass,config,states
     assert entry.runtime_data.engine.state['shortfall_rise_limits']['room_a']==1.0
     assert float(hass.states.get(rise_limit).state)==1.0
     assert float(hass.states.get(defrost_interval).state)==45
+    assert float(hass.states.get(compressor_cycle).state) == 0
     assert all(hass.states.is_state(entity, 'off') for entity in protections)
     assert float(hass.states.get(threshold).state) == .8
 

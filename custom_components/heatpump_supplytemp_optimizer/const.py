@@ -1,6 +1,6 @@
 """Public defaults and input roles. No household-specific configuration."""
 DOMAIN = "heatpump_supplytemp_optimizer"
-VERSION = "2.0.0-beta.14"
+VERSION = "2.0.0-beta.15"
 CONFIG_MINOR_VERSION = 2
 STORAGE_VERSION = 1
 PLATFORMS = ["sensor", "binary_sensor", "switch", "number", "button"]
@@ -34,6 +34,7 @@ SETTINGS = {
     "room_margin": (.2, 0, 1, .1, "°C"),
     "room_recovery": (.4, 0, 2, .1, "°C"),
     "minimum_defrost_interval": (0., 0, 180, 1, "min"),
+    "minimum_compressor_cycle": (30., 0, 180, 1, "min"),
     "shift_confirmation_grace": (5., 1, 30, 1, "min"),
 }
 ROOM_SHORTFALL_RISE = (0., 0., 10., .1, "°C/h")
@@ -65,6 +66,7 @@ SNAPSHOT_VERSION = 1
 PV_HOLD_SECONDS = 600
 MIN_STEP_SECONDS = 1500
 DEFROST_RECOVERY_SECONDS = 60
+COMPRESSOR_HISTORY_SECONDS = 3600
 WINDOW_SECONDS = 1800
 MAX_SAMPLE_GAP = 90
 

@@ -54,6 +54,8 @@ SENSORS = {
     "reported_shift": ("Reported shift", "°C", None),
     "shift_confirmation": ("Shift confirmation", None, None),
     "compressor_frequency": ("Compressor frequency", "Hz", None),
+    "compressor_starts_last_hour": ("Compressor starts in the last hour", None, None),
+    "compressor_cycle_interval": ("Latest compressor cycle interval", "min", "duration"),
     "heating_mode": ("Heating mode", None, None),
     "predicted_heating_power": ("Predicted space-heating power", "kW", "power"),
     "measured_heating_power": ("Measured matched space-heating power", "kW", "power"),
@@ -96,12 +98,19 @@ class OptimizerSensor(OptimizerEntity, SensorEntity):
             self._attr_suggested_display_precision = 2
         if key == "heat_cost_premium_6h":
             self._attr_suggested_display_precision = 4
+        if key == "compressor_starts_last_hour":
+            self._attr_state_class = SensorStateClass.MEASUREMENT
 
     @property
     def native_value(self):
         e, key = self.coordinator.engine, self.key
         s, d, p = e.state, e.data, e.config["parameters"]
         now = self.coordinator.data["now"]
+        if key == "compressor_starts_last_hour":
+            return len(e.recent_compressor_starts(now))
+        if key == "compressor_cycle_interval":
+            return next((interval/60 for _, interval in reversed(e.recent_compressor_starts(now))
+                         if interval is not None), None)
         if key in ("saved_kwh", "saved_eur"):
             return s["savings"].get(key, 0.)
         if key in SAVINGS_RATIOS:

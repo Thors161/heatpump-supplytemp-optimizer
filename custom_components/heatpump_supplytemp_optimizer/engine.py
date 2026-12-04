@@ -2,7 +2,10 @@
 from copy import deepcopy
 from datetime import timezone
 from math import ceil, floor
-from .const import DEFROST_RECOVERY_SECONDS, MAX_SAMPLE_GAP, MIN_STEP_SECONDS, ROOM_SHORTFALL_RISE, SNAPSHOT_VERSION
+from .const import (
+    COMPRESSOR_HISTORY_SECONDS, DEFROST_RECOVERY_SECONDS, MAX_SAMPLE_GAP,
+    MIN_STEP_SECONDS, ROOM_SHORTFALL_RISE, SNAPSHOT_VERSION,
+)
 from .forecast import valid_forecast
 from .inputs import read_inputs
 from .model import clamp, curve, heating_load, price_level
@@ -85,6 +88,21 @@ class Engine:
         )
         self._defrost_active = None
         self._defrost_ended_at = None
+        self.state["compressor_sources"] = [
+            config["inputs"].get(role) for role in ("compressor_frequency", "heating_mode", "defrost_state")
+        ] + [config["parameters"][key] for key in ("space_mode", "dhw_mode", "outlet_dhw_fallback")]
+        self.state["compressor_starts"] = []
+        if self.state["compressor_sources"] == saved.get("compressor_sources"):
+            starts = saved.get("compressor_starts")
+            for record in starts if isinstance(starts, list) else ():
+                if not isinstance(record, (list, tuple)) or len(record) != 2:
+                    continue
+                start, interval = map(numeric, record)
+                if (start is not None and 0 <= now-start < COMPRESSOR_HISTORY_SECONDS
+                        and (record[1] is None or interval is not None and 0 < interval <= start)):
+                    self.state["compressor_starts"].append([start, interval])
+        self._compressor_sample_at = self._compressor_running = self._compressor_last_start = None
+        self._pending_compressor_starts = []
         self._shift_mismatch_since = None
         self._shortfall_sample_times = {}
         self.general = Rolling(saved.get("samples", []))
@@ -114,6 +132,7 @@ class Engine:
         d = self.data = read_inputs(self.config, states, now, self.state["pv_cache"], self.state["allowances"])
         self._limit_room_shortfalls(now)
         self._observe_defrost(d["defrost_state"], now)
+        self._observe_compressor(now)
         self._observe_shift(now)
         minute = int(now//60)
         self._observe_heating(now, minute != self.last_sample_minute)
@@ -239,6 +258,44 @@ class Engine:
         return (self.state["defrost_enabled"] and len(starts) == 2 and starts[1] - starts[0] < threshold
                 and 0 <= now - starts[1] < threshold)
 
+    def recent_compressor_starts(self, now):
+        return [record for record in self.state["compressor_starts"]
+                if 0 <= now-record[0] < COMPRESSOR_HISTORY_SECONDS]
+
+    def _observe_compressor(self, now):
+        starts = self.state["compressor_starts"] = self.recent_compressor_starts(now)
+        frequency = self.data["compressor_frequency"]
+        defrost_mapped = bool(self.config["inputs"].get("defrost_state"))
+        eligible = (self.data["space_mode"] and frequency is not None and frequency >= 0
+                    and (not defrost_mapped or self._defrost_active is False)
+                    and not (self._defrost_ended_at is not None
+                             and 0 <= now-self._defrost_ended_at < DEFROST_RECOVERY_SECONDS))
+        previous = self._compressor_sample_at
+        if not eligible or previous is None or not 0 <= now-previous <= MAX_SAMPLE_GAP:
+            self._compressor_running = self._compressor_last_start = None
+            self._pending_compressor_starts.clear()
+        self._compressor_sample_at = now
+        if not eligible:
+            return
+
+        running = frequency > 0
+        if running and self._compressor_running is False:
+            last = self._compressor_last_start
+            if last is None or now > last:
+                self._pending_compressor_starts.append([now, now-last if last is not None else None])
+                self._compressor_last_start = now
+        self._compressor_running = running
+        # A separate defrost flag can arrive after the frequency transition.
+        delay = DEFROST_RECOVERY_SECONDS if defrost_mapped else 0
+        pending = self._pending_compressor_starts
+        while pending and now-pending[0][0] >= delay:
+            starts.append(pending.pop(0))
+
+    def compressor_protection(self, now):
+        threshold = self.state["settings"]["minimum_compressor_cycle"] * 60
+        return any(interval is not None and interval < threshold
+                   for _, interval in self.recent_compressor_starts(now))
+
     def _observe_savings(self, now):
         sample = rates(self.data, self.config, self.state, self._defrost_active)
         self.savings.observe(now, sample)
@@ -362,10 +419,11 @@ class Engine:
         forecast_ok = valid_forecast(s["forecast"], now)
         capacity = self.estimated_capacity_reached(now)
         defrost = self.defrost_protection(now)
-        efficiency_waiting = self._efficiency(now, price, forecast_ok, capacity, defrost, maximum)
+        compressor = self.compressor_protection(now)
+        efficiency_waiting = self._efficiency(now, price, forecast_ok, capacity, defrost, compressor, maximum)
         s["decision_price_reduction"] = price
         s["combined_reduction"] = price + self.efficiency_addition
-        wanted, reason = self._protect(now, forecast_ok, capacity, defrost)
+        wanted, reason = self._protect(now, forecast_ok, capacity, defrost, compressor)
         self._apply_shift(now, wanted, reason, base, maximum)
         self._observe_savings(now)
         eligible_at = None
@@ -376,10 +434,10 @@ class Engine:
         s["next_step_at"] = ceil(eligible_at / 900) * 900 if eligible_at is not None else None
         return True
 
-    def _protect(self, now, forecast_ok, capacity, defrost):
+    def _protect(self, now, forecast_ok, capacity, defrost, compressor):
         s, d = self.state, self.data
         methods_enabled = s["price_enabled"] or s["efficiency_enabled"]
-        if self.hydraulics_ready or defrost or not s["enabled"] or not methods_enabled:
+        if self.hydraulics_ready or defrost or compressor or not s["enabled"] or not methods_enabled:
             s["hold_until"] = 0.
         if not s["enabled"]:
             return 0, "advice_disabled"
@@ -398,6 +456,8 @@ class Engine:
             return 0, "little_estimated_capacity_margin"
         if defrost:
             return 0, "defrost_interval_too_short"
+        if compressor:
+            return 0, "compressor_cycle_too_short"
         if not self.hydraulics_ready:
             if s["effective_reduction"] and not s["hold_until"]:
                 s["hold_until"] = now + 1800
@@ -428,7 +488,7 @@ class Engine:
             self._shift_mismatch_since = None
             self._observe_shift(now)
 
-    def _efficiency(self, now, price, forecast_ok, capacity, defrost, maximum):
+    def _efficiency(self, now, price, forecast_ok, capacity, defrost, compressor, maximum):
         s, d, cfg, obs = self.state, self.data, self.state["settings"], self.observations
         enabled = s["enabled"] and s["efficiency_enabled"]
         previous_price = s["decision_price_reduction"] or 0
@@ -451,6 +511,8 @@ class Engine:
             wanted, reason = recovery, "efficiency_capacity_recovery"
         elif defrost:
             reason = "efficiency_defrost_hold"
+        elif compressor:
+            reason = "efficiency_compressor_hold"
         elif d["defrost_pause"]:
             reason = "efficiency_defrost_pause"
         elif not (0 <= cfg["gap_low"] < cfg["gap_high"] and 0 <= cfg["room_margin"] < cfg["room_recovery"]):

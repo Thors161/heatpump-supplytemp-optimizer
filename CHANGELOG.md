@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.0-beta.15
+
+- Track compressor starts over the last hour and show the latest cycle interval.
+- Return advice toward the original heating-curve target when a space-heating cycle is shorter than the configured minimum, which defaults to 30 minutes.
+
 ## 2.0.0-beta.14
 
 - Allow Efficiency to take over an applied Price reduction up to and including the configured room recovery threshold. New trim still requires the tighter room margin.

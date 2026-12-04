@@ -12,7 +12,7 @@ COLORS = {
                      "efficiency_curve_temperature", "efficiency_heat_cost_difference", "efficiency_gap_min_30m",
                      "eligible_heating", "observations_ready", "shift_confirmation"), EFFICIENCY),
     **dict.fromkeys(("comfort_enabled", "defrost_enabled", "comfort_shortfall", "estimated_capacity_reached",
-                     "defrost_protection", "protected_reduction", "limited_room_deficit"), PROTECTION),
+                     "defrost_protection", "compressor_protection", "protected_reduction", "limited_room_deficit"), PROTECTION),
     **dict.fromkeys(("combined_reduction", "decision_baseline", "original_curve_heat_cost", "original_curve_cop",
                      "max_room_deficit", "gap_low", "forecast", "export_dashboard", "refresh_forecast"), BASELINE),
     "reference_heat_cost": REFERENCE, "export_price": REFERENCE, "gap_high": "#bcc7ce",
@@ -31,7 +31,7 @@ def build_dashboard(entities, rooms, *, defrost_entity=None):
     def tile(key, name):
         result = dict(type="tile", entity=entity(key), name=name, grid_options={"columns":6,"rows":2})
         result["color"] = COLORS.get(key, MEASURED)
-        if key in ["comfort_shortfall", "defrost_protection"]:
+        if key in ["comfort_shortfall", "defrost_protection", "compressor_protection"]:
             result["state_content"] = ["status"]
         if key in ["enabled", "price_enabled", "efficiency_enabled", "comfort_enabled", "defrost_enabled"]:
             result["features"] = [{"type":"toggle"}]
@@ -86,6 +86,9 @@ def build_dashboard(entities, rooms, *, defrost_entity=None):
         section("Shared protections now",
             tile("comfort_shortfall","Comfort protection status"), tile("estimated_capacity_reached","Estimated capacity reached"),
             tile("defrost_protection","Frequent defrost protection status"),
+            tile("compressor_protection","Compressor short-cycle protection"),
+            tile("compressor_starts_last_hour","Compressor starts in the last hour"),
+            tile("compressor_cycle_interval","Latest compressor cycle interval"),
             tile("hydraulics_ready","Hydraulic history ready"),
             tile("heating_mode","Heating mode"), tile("local_outdoor","Local outside temperature"),
             active_detail("estimated_capacity_reached",
@@ -97,6 +100,7 @@ def build_dashboard(entities, rooms, *, defrost_entity=None):
             history("Shared protection history", [
                 ("comfort_shortfall","Comfort protection active"), ("estimated_capacity_reached","Estimated capacity reached"),
                 ("defrost_protection","Frequent defrost protection active"),
+                ("compressor_protection","Compressor short-cycle protection active"),
                 ("hydraulics_ready","Hydraulic history ready"),
                 ("heating_mode","Heating mode")])),
         section("Reduction history",history("Temperature reductions",[
@@ -242,6 +246,9 @@ return result;""".replace("FIELD",key)
         section("🔴 Frequent defrost protection",tile("defrost_enabled","Enable frequent defrost protection"),
             editable("Defrost timing",[("minimum_defrost_interval","Minimum time between starts")]),
             text("With a defrost sensor configured, two starts less than this many minutes apart request zero reduction. The protection clears after that many minutes without a new start. Set 0 to disable it.")),
+        section("🔴 Compressor short-cycle protection",
+            editable("Compressor timing",[("minimum_compressor_cycle","Minimum time between starts")]),
+            text("A shorter space-heating cycle requests zero reduction for an hour. Set 0 to disable protection and keep counting observed starts.")),
         section("🟣 Price · fixed thresholds",text("Comparison: current heat cost minus the next-six-hour median.\n\n| Premium EUR/kWh heat | Request |\n|:--|--:|\n| ≤0.005 | 0°C |\n| >0.005 to 0.010 | 1°C |\n| >0.010 to 0.020 | 2°C |\n| >0.020 to 0.030 | 3°C |\n| >0.030 | 4°C |\n\nThe configured maximum and target floor still apply. Change source mappings, rooms, model, curve and export discount under the integration's configuration options.")),
         section("Shared timing",text("Normal decisions: :00/:15/:30/:45. Advisor and method switches trigger immediate decisions. Protection switches update status immediately and affect the next decision. One-degree steps are separated by at least 25 minutes. Comfort requires a shortfall of at or above the configured threshold for 30 minutes and clears after 10 minutes below that level. Hydraulic hold lasts at most 30 minutes. Settings and source changes take effect at the next normal decision."))])
     return dict(title="Heat Pump Optimizer",views=[advice,savings,price,efficiency,comfort,forecast,past,settings])

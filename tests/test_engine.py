@@ -502,6 +502,88 @@ def test_frequent_defrost_backs_off_combined_request_in_normal_steps(config, sta
         assert e.state["effective_reduction"] == held
 
 
+@pytest.mark.parametrize("cycle_minutes,active", [(29, True), (30, False)])
+def test_compressor_cycles_use_start_intervals_and_expire(config, states, cycle_minutes, active):
+    e = Engine(config, now=NOW)
+    compressor = states[config["inputs"]["compressor_frequency"]]
+    for minute in range(cycle_minutes+2):
+        compressor["state"] = "30" if 1 <= minute <= 5 or minute == cycle_minutes+1 else "0"
+        e.sample(states, NOW+minute*60)
+    latest = NOW+(cycle_minutes+1)*60
+    assert e.recent_compressor_starts(latest) == [[NOW+60, None], [latest, cycle_minutes*60]]
+    assert e.compressor_protection(latest) is active
+    assert e.recent_compressor_starts(NOW+3660) == [[latest, cycle_minutes*60]]
+    assert e.compressor_protection(latest+3599) is active
+    assert not e.recent_compressor_starts(latest+3600)
+    assert not e.compressor_protection(latest+3600)
+
+    restored = Engine(config, json.loads(json.dumps(e.serialize())), now=latest+10)
+    restored.sample(states, latest+10)  # Already running after restart.
+    compressor["state"] = "0"
+    restored.sample(states, latest+30)
+    compressor["state"] = "30"
+    restored.sample(states, latest+60)
+    assert restored.recent_compressor_starts(latest+60)[-1] == [latest+60, None]
+    assert restored.compressor_protection(latest+60) is active
+    restored.state["settings"]["minimum_compressor_cycle"] = 0
+    assert not restored.compressor_protection(latest+60)
+    assert len(restored.recent_compressor_starts(latest+60)) == 3
+
+
+@pytest.mark.parametrize("interruption", ["unavailable", "DHW", "sample gap", "delayed defrost"])
+def test_compressor_cycles_require_continuous_space_heating_observations(config, states, interruption):
+    defrost = "binary_sensor.hp_defrost"
+    config["inputs"]["defrost_state"] = defrost
+    e = Engine(config, now=NOW)
+    compressor = states[config["inputs"]["compressor_frequency"]]
+    heating_mode = states[config["inputs"]["heating_mode"]]
+
+    def sample(elapsed, frequency, *, mode="Room", defrost_state="off"):
+        compressor["state"] = frequency
+        heating_mode["state"] = mode
+        states[defrost] = {"state": defrost_state}
+        e.sample(states, NOW+elapsed)
+
+    sample(0, "0")
+    sample(30, "30")
+    assert not e.recent_compressor_starts(NOW+30)
+    sample(90, "30")
+    sample(110, "0")
+    if interruption == "unavailable":
+        sample(130, "unavailable")
+    elif interruption == "DHW":
+        sample(130, "30", mode="Tank")
+    elif interruption == "delayed defrost":
+        sample(120, "30")
+        sample(130, "0", defrost_state="on")
+        sample(180, "0")
+    sample(240, "0")
+    sample(250, "30")
+    sample(310, "30")
+    assert e.recent_compressor_starts(NOW+310) == [[NOW+30, None], [NOW+250, None]]
+    assert not e.compressor_protection(NOW+310)
+
+
+def test_short_compressor_cycles_back_off_combined_advice(config, states, forecasts):
+    e = prepare(config, states, forecasts)
+    e.state.update(efficiency_addition=1, effective_reduction=2, decision_price_reduction=1)
+    compressor = states[config["inputs"]["compressor_frequency"]]
+    for minute in range(1, 16):
+        compressor["state"] = "30" if 2 <= minute < 5 or minute >= 10 else "0"
+        e.sample(states, NOW+minute*60)
+
+    for elapsed, reduction in [(900, 1), (1800, 1), (2700, 0)]:
+        e.sample(states, NOW+elapsed)
+        set_quarter_price(e, NOW+elapsed, .01)
+        assert e.decide(NOW+elapsed)
+        assert e.state["reason"].startswith("compressor_cycle_too_short")
+        assert e.state["efficiency_reason"] == "efficiency_compressor_hold"
+        assert e.state["combined_reduction"] == 2
+        assert e.state["protected_reduction"] == 0
+        assert e.state["effective_reduction"] == reduction
+        assert e.state["target"] == e.state["baseline"] - reduction
+
+
 @pytest.mark.parametrize("resume_within_grace", [True, False])
 def test_routine_defrost_preserves_efficiency_history_during_recovery(
         config, states, forecasts, resume_within_grace):

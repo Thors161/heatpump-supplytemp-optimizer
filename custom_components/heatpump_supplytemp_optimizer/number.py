@@ -6,6 +6,7 @@ from .entity import OptimizerEntity
 
 NAMES = {"comfort_threshold":"Comfort shortfall threshold", "gap_high":"High return gap", "gap_low":"Low return gap", "room_margin":"Room margin for more trim",
     "room_recovery":"Room shortfall for recovery", "minimum_defrost_interval":"Minimum defrost interval",
+    "minimum_compressor_cycle":"Minimum compressor cycle",
     "shift_confirmation_grace":"Shift confirmation grace period"}
 
 

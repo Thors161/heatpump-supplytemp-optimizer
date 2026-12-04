@@ -47,7 +47,7 @@ downward adjustment when conditions allow.
 - The generated **Forecast** tab uses the existing ApexCharts Card. Every graph
   outside Forecast uses native HA history/statistics cards.
 
-This is **2.0.0-beta.14**.
+This is **2.0.0-beta.15**.
 
 ## Installation
 
@@ -263,6 +263,15 @@ Negative prices and export opportunity costs are retained.
   safeguard requests zero reduction. It clears once there has been no new start
   for that interval. A single observed start leaves the safeguard off. Advice
   moves toward zero using the usual one-degree steps and 25-minute minimum.
+- **Compressor short-cycle protection** counts observed space-heating starts
+  from the mapped compressor-frequency sensor. Advice shows starts in the last
+  hour, the most recent measured interval from one start to the next, and
+  protection status. DHW, reported defrost, and missing readings interrupt cycle
+  measurement. With a defrost sensor mapped, confirmation waits one minute for
+  its report. **Minimum compressor cycle** in Settings defaults to **30 minutes**.
+  A shorter cycle requests zero combined Price and Efficiency reduction for
+  one hour from that start, using the usual advice steps toward the original
+  heating-curve target. Set **0 minutes** to disable protection and keep the count.
 - **Defrost pause** means Efficiency holds its addition and keeps recent
   return-gap readings while the defrost sensor reports active. Sampling resumes
   when defrost ends and eligible heating returns. If heating is still paused,

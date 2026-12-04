@@ -7,7 +7,8 @@ DEFINITIONS = {"comfort_shortfall": "Comfort protection", "hydraulics_ready": "H
     "observations_ready": "Efficiency observations ready",
     "eligible_heating": "Eligible heating", "forecast_ready": "Forecast ready",
     "estimated_capacity_reached": "Estimated capacity reached",
-    "defrost_protection": "Frequent defrost protection"}
+    "defrost_protection": "Frequent defrost protection",
+    "compressor_protection": "Compressor short-cycle protection"}
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -23,6 +24,8 @@ class OptimizerBinary(OptimizerEntity, BinarySensorEntity):
             return e.estimated_capacity_reached(now)
         if self.key == "defrost_protection":
             return e.defrost_protection(now)
+        if self.key == "compressor_protection":
+            return e.compressor_protection(now)
         return {"comfort_shortfall": e.comfort_protection, "hydraulics_ready": e.hydraulics_ready,
             "observations_ready": e.observations_ready,
             "eligible_heating": e.data.get("learning_ok", False),
@@ -45,4 +48,8 @@ class OptimizerBinary(OptimizerEntity, BinarySensorEntity):
                 status = "No defrost sensor"
             return {"status": status, "interval_minutes": (starts[1]-starts[0])/60 if len(starts) == 2 else None,
                     "minimum_minutes": e.state["settings"]["minimum_defrost_interval"]}
+        if self.key == "compressor_protection":
+            minimum = e.state["settings"]["minimum_compressor_cycle"]
+            status = "Disabled" if minimum == 0 else "Active" if self.is_on else "Monitoring"
+            return {"status": status, "minimum_minutes": minimum}
         return None
