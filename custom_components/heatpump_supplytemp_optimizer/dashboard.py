@@ -1,4 +1,7 @@
 """Generate a dashboard from registered integration entity IDs."""
+import json
+
+
 PRICE, EFFICIENCY, PROTECTION, MASTER = "#8b5cf6", "#22a447", "#e54848", "#eabf12"
 MEASURED, BASELINE, REFERENCE = "#3b82f6", "#8b949e", "#b8a5d9"
 DEMAND, VENTILATION, SOLAR = "#64748b", "#38bdf8", "#db812b"
@@ -110,18 +113,35 @@ def build_dashboard(entities, rooms, *, defrost_entity=None):
             history("Shift", [("advised_shift","Advised shift"), ("reported_shift","Reported shift")])),
         section("State history",history("Decision states",[("decision","Decision"),("price_state","Price"),("efficiency_reason","Efficiency")]),
             history("Controls & forecast",[("enabled","Advisor"),("price_enabled","Price"),("efficiency_enabled","Efficiency"),("forecast","Forecast")]))])
+    def plotly_chart(title, unit, traces, **layout):
+        return dict(type="custom:plotly-graph", title=title, entities=traces,
+                    time_zone="server", refresh_interval=60,
+                    config={"displayModeBar":False},
+                    layout=dict(height=280, margin={"l":55,"r":15,"t":8,"b":56},
+                                yaxis={"title":{"text":unit}},
+                                legend={"orientation":"h","y":-.22}, **layout),
+                    grid_options={"columns":"full","rows":6})
+
     def daily_bars(title, field, unit):
         series = []
+        ledger = json.dumps(entity("saved_kwh"))
+        days = """$ex {
+  const date = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: hass.config.time_zone, year: "numeric", month: "2-digit", day: "2-digit"
+  }).format(new Date(Date.now()));
+  const today = Date.parse(date + "T00:00:00Z");
+  return Array.from({length: 7}, (_, i) => new Date(today + (i - 6) * 86400000).toISOString().slice(0, 10));
+}"""
         for side, name, color in (("baseline", "Original curve · estimated", BASELINE),
                                   ("actual", "Actual", MEASURED)):
-            key = side+"_"+field
-            series.append(dict(entity=entity("saved_kwh"), name=name, color=color, unit=unit,
-                type="column", float_precision=2, data_generator=(
-                    "return Object.values(entity.attributes.days || {}).map(d => "
-                    f"[d.start * 1000, d.{key}]).sort((a,b) => a[0]-b[0]);")))
-        return dict(type="custom:apexcharts-card", section_mode=True, graph_span="7d",
-                    span={"end":"day"}, header={"show":True,"title":title}, series=series,
-                    grid_options={"columns":"full","rows":6})
+            series.append(dict(entity="", name=name, type="bar", marker={"color":color},
+                x=days, y=(f'$ex get(".x").map(day => hass.states[{ledger}]?.attributes?.days?.[day]'
+                           f'?.{side}_{field} ?? null)'),
+                hovertemplate=f"%{{x}}<br>%{{y:.2f}} {unit}<extra>{name}</extra>"))
+        chart = plotly_chart(title, unit, series, barmode="group",
+                             xaxis={"type":"category","autorange":True})
+        chart["raw_plotly_config"] = True
+        return chart
 
     coverage = """{% set days = state_attr('LEDGER','days') or {} %}
 **Matched space heating** · shift basis: {{ state_attr('LEDGER','shift_basis') or 'waiting' }}
@@ -189,27 +209,43 @@ Bars compare only these hours. DHW, missing readings and unverified shifts leave
 
     def forecast_chart(title, unit, series):
         lines=[]
+        forecast_entity = json.dumps(entity("forecast"))
+        precision = 2 if unit.startswith("EUR/") else 1
         for key,name,color in series:
-            generator="""const f=entity.attributes.result||{};
-if(!f.complete || !Number.isFinite(Number(f.valid_until)) || Date.now()/1000>=Number(f.valid_until)) return [];
-const points=(f.quarters||[]).filter(q=>q.FIELD!==null && q.FIELD!==undefined)
- .map(q=>[Number(q.start)*1000,Number(q.FIELD)])
- .filter(p=>Number.isFinite(p[0])&&Number.isFinite(p[1])).sort((a,b)=>a[0]-b[0]);
-if(!points.length)return [];
-const lo=start.getTime(),hi=end.getTime();
-const past=points.filter(p=>p[0]<=lo), result=points.filter(p=>p[0]>=lo&&p[0]<=hi);
-if(past.length&&(!result.length||result[0][0]>lo)&&lo<points.at(-1)[0]+900000)
- result.unshift([lo,past.at(-1)[1]]);
-const coverageEnd=Math.min(hi,points.at(-1)[0]+900000);
-if(result.length&&coverageEnd>result.at(-1)[0])result.push([coverageEnd,points.filter(p=>p[0]<=coverageEnd).at(-1)[1]]);
-return result;""".replace("FIELD",key)
-            lines.append(dict(entity=entity("forecast"),name=name,color=color,type="line",curve="stepline",stroke_width=2,
-                unit=unit,float_precision=2 if unit.startswith("EUR/") else 1,extend_to=False,
-                data_generator=generator,show={"in_header":"after_now","legend_value":False}))
-        return dict(type="custom:apexcharts-card",section_mode=True,graph_span="6h",span={"start":"minute"},
-            header={"show":True,"title":title,"show_states":True,"colorize_states":True},now={"show":True,"label":"Now"},
-            apex_config={"chart":{"height":280},"yaxis":{"decimalsInFloat":2 if unit.startswith("EUR/") else 1}},series=lines,
-            grid_options={"columns":"full","rows":6})
+            generator="""$ex {
+  const f = hass.states[FORECAST]?.attributes?.result;
+  const start = vars.forecastStart ??= Date.now();
+  const end = start + 21600000;
+  vars.FIELD = [];
+  if (!f?.complete || !Number.isFinite(Number(f.valid_until)) || start >= Number(f.valid_until) * 1000) return [];
+  const points = (f.quarters ?? []).filter(q => q.FIELD != null)
+    .map(q => [Number(q.start) * 1000, Number(q.FIELD)])
+    .filter(([time, value]) => Number.isFinite(time) && Number.isFinite(value))
+    .sort(([a], [b]) => a - b);
+  if (!points.length) return [];
+  const result = points.filter(([time]) => start <= time && time <= end);
+  const previous = points.findLast(([time]) => time <= start);
+  if (previous && start < previous[0] + 900000 && result[0]?.[0] !== start) {
+    result.unshift([start, previous[1]]);
+  }
+  const coverageEnd = Math.min(end, points.at(-1)[0] + 900000);
+  if (result.length && coverageEnd > result.at(-1)[0]) {
+    result.push([coverageEnd, result.at(-1)[1]]);
+  }
+  vars.FIELD = result.map(([, value]) => value);
+  return result.map(([time]) => new Date(time));
+}""".replace("FIELD",key).replace("FORECAST",forecast_entity)
+            lines.append(dict(entity="",name=name,type="scatter",mode="lines",
+                line={"shape":"hv","width":2,"color":color},x=generator,y=f"$ex vars.{key}",
+                hovertemplate=f"%{{x|%H:%M}}<br>%{{y:.{precision}f}} {unit}<extra>{name}</extra>"))
+        lines.append(dict(entity="",name="Now",type="scatter",mode="lines",yaxis="y2",
+                          x="$ex [new Date(vars.forecastStart), new Date(vars.forecastStart)]",
+                          y=[0,1],line={"color":"#718096","dash":"dot","width":1},
+                          showlegend=False,hoverinfo="skip"))
+        chart = plotly_chart(title, unit, lines, xaxis={"type":"date","tickformat":"%H:%M"},
+                             yaxis2={"range":[0,1],"overlaying":"y","visible":False,"fixedrange":True})
+        chart.update(hours_to_show="6h",time_offset="6h")
+        return chart
     table="""{% set f=state_attr('FORECAST','result') or {} %}
 **Status:** {{ states('FORECAST') }}
 **Problems:** {{ f.get('problems',[])|join(', ') or 'none' }}

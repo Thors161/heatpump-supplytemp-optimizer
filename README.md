@@ -44,10 +44,10 @@ downward adjustment when conditions allow.
   tariff, price forecast, weather forecast and household import power.
 - PV and other heating sources are optional. If PV is configured, its forecast
   must be available to complete price forecasts.
-- The generated **Forecast** tab uses the existing ApexCharts Card. Every graph
-  outside Forecast uses native HA history/statistics cards.
+- The generated **Forecast** charts and daily **Savings** bars use the Plotly
+  Graph Card. Other graphs use native HA history and statistics cards.
 
-This is **2.0.0-beta.15**.
+This is **2.0.0-beta.16**.
 
 ## Installation
 
@@ -324,7 +324,7 @@ The Shift confirmation section compares signed advised and reported shifts, with
 The exporter resolves actual registered entity IDs, including user renames and
 multiple instances. Re-export after adding/removing rooms or renaming entities.
 Large room graphs are split into groups of eight for native HA card limits.
-Return gap is fixed at −10°C to +10°C. Forecast charts and daily Savings bars use ApexCharts. Other graphs are native. Graph history starts when the entities are installed.
+Return gap is fixed at −10°C to +10°C. Graph history starts when the entities are installed.
 
 ### Savings
 

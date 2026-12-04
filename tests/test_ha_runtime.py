@@ -149,7 +149,14 @@ async def test_dashboard_export_resolves_real_ids_and_native_graphs(hass,config,
                 if 'entity' in card:
                     assert registry.async_get(card['entity']) is not None
                 for row in card.get('entities',[]):
-                    assert registry.async_get(row['entity']) is not None
+                    if card['type'] == 'custom:plotly-graph':
+                        assert row['entity'] == ''
+                        if row['name'] != 'Now':
+                            key, expression = ('saved_kwh', 'y') if view['path'] == 'savings' else ('forecast', 'x')
+                            source = registry.async_get_entity_id('sensor', DOMAIN, entry.entry_id+'_'+key)
+                            assert source and json.dumps(source) in row[expression]
+                    else:
+                        assert registry.async_get(row['entity']) is not None
 
 
 async def test_dashboard_explains_active_protections_and_limiting_room(hass, config, states):

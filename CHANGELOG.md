@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.0-beta.16
+
+- Export the six Forecast charts and two daily Savings charts using Plotly Graph Card.
+
 ## 2.0.0-beta.15
 
 - Track compressor starts over the last hour and show the latest cycle interval.
