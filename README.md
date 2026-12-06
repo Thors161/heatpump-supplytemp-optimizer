@@ -47,7 +47,7 @@ downward adjustment when conditions allow.
 - The generated **Forecast** charts and daily **Savings** bars use the Plotly
   Graph Card. Other graphs use native HA history and statistics cards.
 
-This is **2.0.0-beta.16**.
+This is **2.0.0-beta.17**.
 
 ## Installation
 

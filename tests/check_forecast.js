@@ -51,6 +51,16 @@ console.log(`Forecast: ${charts.length} graphs / ${count} series; valid coverage
 const savings=dashboard.views.find(v=>v.path==='savings');
 const bars=savings.sections.flatMap(s=>s.cards).filter(c=>c.type==='custom:plotly-graph');
 assert.equal(bars.length,2);
+for(const card of [...charts,...bars]){
+  assert.equal(card.layout.dragmode,false);
+  assert.equal(card.layout.xaxis.fixedrange,true);
+  assert.equal(card.layout.yaxis.fixedrange,true);
+  assert.equal(card.config.scrollZoom,false);
+  assert.equal(card.config.doubleClick,false);
+  assert.deepEqual(card.extended_touch_support,{
+    pinch_to_zoom:false,double_tap_drag_to_zoom:false,hold_to_scan:true,
+  });
+}
 for(const [i,card] of bars.entries()){
   assert.equal(card.layout.barmode,'group');
   const today={baseline_kwh:1.5,actual_kwh:1,baseline_eur:-0.03,actual_eur:-0.02};

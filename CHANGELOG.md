@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.0-beta.17
+
+- Disable zooming and panning on exported Plotly Forecast and Savings charts while keeping tooltips enabled.
+
 ## 2.0.0-beta.16
 
 - Export the six Forecast charts and two daily Savings charts using Plotly Graph Card.

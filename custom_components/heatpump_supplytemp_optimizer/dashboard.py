@@ -113,12 +113,14 @@ def build_dashboard(entities, rooms, *, defrost_entity=None):
             history("Shift", [("advised_shift","Advised shift"), ("reported_shift","Reported shift")])),
         section("State history",history("Decision states",[("decision","Decision"),("price_state","Price"),("efficiency_reason","Efficiency")]),
             history("Controls & forecast",[("enabled","Advisor"),("price_enabled","Price"),("efficiency_enabled","Efficiency"),("forecast","Forecast")]))])
-    def plotly_chart(title, unit, traces, **layout):
+    def plotly_chart(title, unit, traces, *, xaxis, **layout):
         return dict(type="custom:plotly-graph", title=title, entities=traces,
                     time_zone="server", refresh_interval=60,
-                    config={"displayModeBar":False},
+                    config={"displayModeBar":False,"scrollZoom":False,"doubleClick":False},
+                    extended_touch_support={"pinch_to_zoom":False,"double_tap_drag_to_zoom":False,"hold_to_scan":True},
                     layout=dict(height=280, margin={"l":55,"r":15,"t":8,"b":56},
-                                yaxis={"title":{"text":unit}},
+                                dragmode=False, xaxis={**xaxis,"fixedrange":True},
+                                yaxis={"title":{"text":unit},"fixedrange":True},
                                 legend={"orientation":"h","y":-.22}, **layout),
                     grid_options={"columns":"full","rows":6})
 
